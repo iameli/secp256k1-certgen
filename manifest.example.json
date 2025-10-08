@@ -1,0 +1,23 @@
+{
+    "alg": "es256k",
+    "private_key": "es256k_private.pem",
+    "sign_cert": "es256k_cert.pem",
+    "ta_url": "http://timestamp.digicert.com",
+
+    "claim_generator": "TestApp",
+    "assertions": [
+        {
+            "label": "stds.schema-org.CreativeWork",
+            "data": {
+                "@context": "https://schema.org",
+                "@type": "CreativeWork",
+                "author": [
+                    {
+                        "@type": "Person",
+                        "name": "Mr. Live Peer"
+                    }
+                ]
+            }
+        }
+    ]
+}

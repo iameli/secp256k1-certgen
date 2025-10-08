@@ -17,7 +17,6 @@ import (
 	"log"
 	"math/big"
 	"os"
-	"strings"
 	"time"
 
 	atcrypto "github.com/bluesky-social/indigo/atproto/crypto"
@@ -209,9 +208,16 @@ type publicKeyInfo struct {
 	PublicKey asn1.BitString
 }
 
+type ecPrivateKey struct {
+	Version       int
+	PrivateKey    []byte
+	NamedCurveOID asn1.ObjectIdentifier `asn1:"optional,explicit,tag:0"`
+	PublicKey     asn1.BitString        `asn1:"optional,explicit,tag:1"`
+}
+
 func Run() error {
-	keyFlag := flag.String("key", "private.key", "private key (will be created if not provided)")
-	certFlag := flag.String("cert", "cert.pem", "cert file to create")
+	keyFlag := flag.String("key", "es256k_private.pem", "private key (will be created if not provided)")
+	certFlag := flag.String("cert", "es256k_cert.pem", "cert file to create")
 	flag.Parse()
 	var priv *atcrypto.PrivateKeyK256
 	_, err := os.Stat(*keyFlag)
@@ -223,25 +229,39 @@ func Run() error {
 		if err != nil {
 			return fmt.Errorf("failed to generate private key: %v", err)
 		}
-		keyHex := hexutil.Encode(priv.Bytes())
-		err = os.WriteFile(*keyFlag, []byte(keyHex), 0600)
+		priv2 := secp256k1.PrivKeyFromBytes(priv.Bytes())
+		if priv2 == nil {
+			return fmt.Errorf("invalid authorization key (not valid secp256k1)")
+		}
+		key := priv2.ToECDSA()
+		privBytes, err := asn1.Marshal(ecPrivateKey{
+			Version:       1,
+			PrivateKey:    key.D.FillBytes(priv.Bytes()),
+			NamedCurveOID: OID_SECP256K1,
+			PublicKey:     asn1.BitString{Bytes: elliptic.Marshal(key.Curve, key.X, key.Y)},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to marshal private key: %v", err)
+		}
+		keyBs := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes})
+		err = os.WriteFile(*keyFlag, keyBs, 0600)
 		if err != nil {
 			return fmt.Errorf("failed to write private key to file: %v", err)
 		}
 		fmt.Printf("Generated new private key and saved to %s\n", *keyFlag)
 	} else {
-		keyHexBs, err := os.ReadFile(*keyFlag)
+		keyBs, err := os.ReadFile(*keyFlag)
 		if err != nil {
 			return fmt.Errorf("failed to read key: %v", err)
 		}
-		keyHex := strings.TrimSpace(string(keyHexBs))
-		if keyHex == "" {
-			return fmt.Errorf("key is empty")
+		block, _ := pem.Decode(keyBs)
+		if block == nil {
+			return fmt.Errorf("failed to parse PEM block containing the key")
 		}
-		keyBytes, err := hexutil.Decode(keyHex)
-		if err != nil {
-			return fmt.Errorf("failed to decode key hex: %v", err)
+		if block.Type != "EC PRIVATE KEY" {
+			return fmt.Errorf("key is not an EC PRIVATE KEY")
 		}
+		keyBytes := block.Bytes
 		priv, err = atcrypto.ParsePrivateBytesK256(keyBytes)
 		if err != nil {
 			return fmt.Errorf("failed to parse private key: %v", err)
