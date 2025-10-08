@@ -16,3 +16,12 @@ Finally, you can use `c2patool` to embed metadata into the file using the manife
 ```
 c2patool /path/to/input-file.mp4 --manifest manifest.example.json --output signed.mp4
 ```
+
+To determine the signer of a key you can use c2patool to output the cert from the file in PEM format, then use the `--validate` to determine the key:
+
+```
+c2patool --certs signed.mp4 | go run certgen.go --validate
+
+Public Key: did:key:zQ3shn5Lpzrc5BuNgwCFrrrmbNbVuPfR2jnCTo84Pvki3b1uk
+Ethereum Address: 0xeaa6f7bf94f3c0ed27702229fcd15b3088278e54
+```

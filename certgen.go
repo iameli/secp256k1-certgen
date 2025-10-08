@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math/big"
@@ -215,10 +216,42 @@ type ecPrivateKey struct {
 	PublicKey     asn1.BitString        `asn1:"optional,explicit,tag:1"`
 }
 
+func Validate() error {
+	bs, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to read stdin: %v\n", err)
+		return fmt.Errorf("failed to read stdin: %v", err)
+	}
+	pubkey, err := ParseES256KCert(bs)
+	if err != nil {
+		return fmt.Errorf("failed to parse cert: %v", err)
+	}
+	fmt.Printf("Public Key: %s\n", pubkey.DIDKey())
+	pub, err := secp256k1.ParsePubKey(pubkey.Bytes())
+	if err != nil {
+		return fmt.Errorf("failed to parse public key: %v", err)
+	}
+	fmt.Printf("Ethereum Address: %s\n", HexAddr(pub.ToECDSA()))
+	// fmt.Printf("Ethereum Address: %s\n", HexAddr(cert.ToECDSA()))
+	// if key == nil {
+	// 	return fmt.Errorf("invalid authorization key (not valid secp256k1)")
+	// }
+	// var signer gocrypto.Signer = key.ToECDSA()
+	return nil
+}
+
 func Run() error {
 	keyFlag := flag.String("key", "es256k_private.pem", "private key (will be created if not provided)")
 	certFlag := flag.String("cert", "es256k_cert.pem", "cert file to create")
+	validateFlag := flag.Bool("validate", false, "take a cert from stdin and display the public key and ethereum address")
 	flag.Parse()
+	if *validateFlag {
+		err := Validate()
+		if err != nil {
+			return fmt.Errorf("failed to validate: %v", err)
+		}
+		return nil
+	}
 	var priv *atcrypto.PrivateKeyK256
 	_, err := os.Stat(*keyFlag)
 	if err != nil {
