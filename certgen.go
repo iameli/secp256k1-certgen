@@ -282,24 +282,30 @@ func Run() error {
 			return fmt.Errorf("failed to write private key to file: %v", err)
 		}
 		fmt.Printf("Generated new private key and saved to %s\n", *keyFlag)
-	} else {
-		keyBs, err := os.ReadFile(*keyFlag)
-		if err != nil {
-			return fmt.Errorf("failed to read key: %v", err)
-		}
-		block, _ := pem.Decode(keyBs)
-		if block == nil {
-			return fmt.Errorf("failed to parse PEM block containing the key")
-		}
-		if block.Type != "EC PRIVATE KEY" {
-			return fmt.Errorf("key is not an EC PRIVATE KEY")
-		}
-		keyBytes := block.Bytes
-		priv, err = atcrypto.ParsePrivateBytesK256(keyBytes)
-		if err != nil {
-			return fmt.Errorf("failed to parse private key: %v", err)
-		}
 	}
+
+	keyBs, err := os.ReadFile(*keyFlag)
+	if err != nil {
+		return fmt.Errorf("failed to read key: %v", err)
+	}
+	block, _ := pem.Decode(keyBs)
+	if block == nil {
+		return fmt.Errorf("failed to parse PEM block containing the key")
+	}
+	if block.Type != "EC PRIVATE KEY" {
+		return fmt.Errorf("key is not an EC PRIVATE KEY")
+	}
+
+	ecPriv := ecPrivateKey{}
+	_, err = asn1.Unmarshal(block.Bytes, &ecPriv)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal private key: %v", err)
+	}
+	priv, err = atcrypto.ParsePrivateBytesK256(ecPriv.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("failed to parse private key: %v", err)
+	}
+
 	key := secp256k1.PrivKeyFromBytes(priv.Bytes())
 	if key == nil {
 		return fmt.Errorf("invalid authorization key (not valid secp256k1)")
