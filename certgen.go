@@ -179,6 +179,90 @@ func HexAddrFromSigner(signer gocrypto.Signer) (string, error) {
 	return HexAddr(ecpub), nil
 }
 
+// GetEthereumAddress extracts the Ethereum address from an atcrypto.PublicKeyK256
+func GetEthereumAddress(pubKey *atcrypto.PublicKeyK256) (string, error) {
+	pub, err := secp256k1.ParsePubKey(pubKey.Bytes())
+	if err != nil {
+		return "", fmt.Errorf("failed to parse public key: %w", err)
+	}
+	return HexAddr(pub.ToECDSA()), nil
+}
+
+// marshalPrivateKeyToPEM converts a private key to PEM format
+func marshalPrivateKeyToPEM(priv *atcrypto.PrivateKeyK256) ([]byte, error) {
+	priv2 := secp256k1.PrivKeyFromBytes(priv.Bytes())
+	if priv2 == nil {
+		return nil, fmt.Errorf("invalid authorization key (not valid secp256k1)")
+	}
+	key := priv2.ToECDSA()
+
+	privBytes, err := asn1.Marshal(ecPrivateKey{
+		Version:       1,
+		PrivateKey:    key.D.FillBytes(priv.Bytes()),
+		NamedCurveOID: OID_SECP256K1,
+		PublicKey:     asn1.BitString{Bytes: elliptic.Marshal(key.Curve, key.X, key.Y)},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal private key: %w", err)
+	}
+
+	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes}), nil
+}
+
+// unmarshalPrivateKeyFromPEM converts PEM format back to atcrypto.PrivateKeyK256
+func unmarshalPrivateKeyFromPEM(keyBs []byte) (*atcrypto.PrivateKeyK256, error) {
+	block, _ := pem.Decode(keyBs)
+	if block == nil {
+		return nil, fmt.Errorf("failed to parse PEM block containing the key")
+	}
+	if block.Type != "EC PRIVATE KEY" {
+		return nil, fmt.Errorf("key is not an EC PRIVATE KEY")
+	}
+
+	ecPriv := ecPrivateKey{}
+	_, err := asn1.Unmarshal(block.Bytes, &ecPriv)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal private key: %w", err)
+	}
+
+	priv, err := atcrypto.ParsePrivateBytesK256(ecPriv.PrivateKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse private key: %w", err)
+	}
+
+	return priv, nil
+}
+
+// generateAndSavePrivateKey creates a new private key and saves it to the specified file
+func generateAndSavePrivateKey(keyPath string) (*atcrypto.PrivateKeyK256, error) {
+	priv, err := atcrypto.GeneratePrivateKeyK256()
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate private key: %w", err)
+	}
+
+	keyBs, err := marshalPrivateKeyToPEM(priv)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal private key: %w", err)
+	}
+
+	err = os.WriteFile(keyPath, keyBs, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("failed to write private key to file: %w", err)
+	}
+
+	return priv, nil
+}
+
+// loadPrivateKey loads a private key from the specified file
+func loadPrivateKey(keyPath string) (*atcrypto.PrivateKeyK256, error) {
+	keyBs, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read key: %w", err)
+	}
+
+	return unmarshalPrivateKeyFromPEM(keyBs)
+}
+
 type certificate struct {
 	TBSCertificate     tbsCertificate
 	SignatureAlgorithm pkix.AlgorithmIdentifier
@@ -227,16 +311,12 @@ func Validate() error {
 		return fmt.Errorf("failed to parse cert: %v", err)
 	}
 	fmt.Printf("Public Key: %s\n", pubkey.DIDKey())
-	pub, err := secp256k1.ParsePubKey(pubkey.Bytes())
+
+	ethAddr, err := GetEthereumAddress(pubkey)
 	if err != nil {
-		return fmt.Errorf("failed to parse public key: %v", err)
+		return fmt.Errorf("failed to get ethereum address: %v", err)
 	}
-	fmt.Printf("Ethereum Address: %s\n", HexAddr(pub.ToECDSA()))
-	// fmt.Printf("Ethereum Address: %s\n", HexAddr(cert.ToECDSA()))
-	// if key == nil {
-	// 	return fmt.Errorf("invalid authorization key (not valid secp256k1)")
-	// }
-	// var signer gocrypto.Signer = key.ToECDSA()
+	fmt.Printf("Ethereum Address: %s\n", ethAddr)
 	return nil
 }
 
@@ -245,6 +325,7 @@ func Run() error {
 	certFlag := flag.String("cert", "es256k_cert.pem", "cert file to create")
 	validateFlag := flag.Bool("validate", false, "take a cert from stdin and display the public key and ethereum address")
 	flag.Parse()
+
 	if *validateFlag {
 		err := Validate()
 		if err != nil {
@@ -252,84 +333,63 @@ func Run() error {
 		}
 		return nil
 	}
+
+	// Load or generate private key
 	var priv *atcrypto.PrivateKeyK256
-	_, err := os.Stat(*keyFlag)
+	var err error
+
+	_, err = os.Stat(*keyFlag)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("failed to stat key: %v", err)
 		}
-		priv, err = atcrypto.GeneratePrivateKeyK256()
+		// Generate new private key
+		priv, err = generateAndSavePrivateKey(*keyFlag)
 		if err != nil {
-			return fmt.Errorf("failed to generate private key: %v", err)
-		}
-		priv2 := secp256k1.PrivKeyFromBytes(priv.Bytes())
-		if priv2 == nil {
-			return fmt.Errorf("invalid authorization key (not valid secp256k1)")
-		}
-		key := priv2.ToECDSA()
-		privBytes, err := asn1.Marshal(ecPrivateKey{
-			Version:       1,
-			PrivateKey:    key.D.FillBytes(priv.Bytes()),
-			NamedCurveOID: OID_SECP256K1,
-			PublicKey:     asn1.BitString{Bytes: elliptic.Marshal(key.Curve, key.X, key.Y)},
-		})
-		if err != nil {
-			return fmt.Errorf("failed to marshal private key: %v", err)
-		}
-		keyBs := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes})
-		err = os.WriteFile(*keyFlag, keyBs, 0600)
-		if err != nil {
-			return fmt.Errorf("failed to write private key to file: %v", err)
+			return err
 		}
 		fmt.Printf("Generated new private key and saved to %s\n", *keyFlag)
+	} else {
+		// Load existing private key
+		priv, err = loadPrivateKey(*keyFlag)
+		if err != nil {
+			return err
+		}
 	}
 
-	keyBs, err := os.ReadFile(*keyFlag)
-	if err != nil {
-		return fmt.Errorf("failed to read key: %v", err)
-	}
-	block, _ := pem.Decode(keyBs)
-	if block == nil {
-		return fmt.Errorf("failed to parse PEM block containing the key")
-	}
-	if block.Type != "EC PRIVATE KEY" {
-		return fmt.Errorf("key is not an EC PRIVATE KEY")
-	}
-
-	ecPriv := ecPrivateKey{}
-	_, err = asn1.Unmarshal(block.Bytes, &ecPriv)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal private key: %v", err)
-	}
-	priv, err = atcrypto.ParsePrivateBytesK256(ecPriv.PrivateKey)
-	if err != nil {
-		return fmt.Errorf("failed to parse private key: %v", err)
-	}
-
+	// Convert to signer for certificate generation
 	key := secp256k1.PrivKeyFromBytes(priv.Bytes())
 	if key == nil {
 		return fmt.Errorf("invalid authorization key (not valid secp256k1)")
 	}
 	var signer gocrypto.Signer = key.ToECDSA()
+
+	// Generate certificate
 	cert, err := GenerateES256KCert(signer)
 	if err != nil {
 		return fmt.Errorf("failed to generate cert: %v", err)
 	}
+
+	// Write certificate to file
 	err = os.WriteFile(*certFlag, cert, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to write cert to file: %v", err)
 	}
 	fmt.Printf("Wrote cert to %s\n", *certFlag)
+
+	// Display information
 	ethAddr, err := HexAddrFromSigner(signer)
 	if err != nil {
 		return fmt.Errorf("failed to get eth address: %v", err)
 	}
 	fmt.Printf("Eth Address: %s\n", ethAddr)
+
 	pub, err := priv.PublicKey()
 	if err != nil {
 		return fmt.Errorf("failed to get public key: %v", err)
 	}
 	fmt.Printf("DID: %s\n", pub.DIDKey())
+
 	return nil
 }
 
