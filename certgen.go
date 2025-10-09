@@ -22,8 +22,7 @@ import (
 
 	atcrypto "github.com/bluesky-social/indigo/atproto/crypto"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
-	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/crypto"
+	ethcrypto "github.com/ethereum/go-ethereum/crypto"
 )
 
 var OID_SECP256K1 asn1.ObjectIdentifier = []int{1, 3, 132, 0, 10}
@@ -49,7 +48,7 @@ func GenerateES256KCert(signer gocrypto.Signer) ([]byte, error) {
 	// pub := priv.Public().(*ecdsa.PublicKey)
 	// publicKeyBytes := elliptic.Marshal(elliptic.P256(), pub.X, pub.Y)
 	pub := signer.Public().(*ecdsa.PublicKey)
-	publicKeyBytes := elliptic.Marshal(crypto.S256(), pub.X, pub.Y) //nolint:all
+	publicKeyBytes := elliptic.Marshal(ethcrypto.S256(), pub.X, pub.Y) //nolint:all
 	atpub, err := atcrypto.ParsePublicUncompressedBytesK256(publicKeyBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse public key: %w", err)
@@ -165,9 +164,8 @@ func ParseES256KCert(pembs []byte) (*atcrypto.PublicKeyK256, error) {
 }
 
 func HexAddr(pub *ecdsa.PublicKey) string {
-	addr := crypto.PubkeyToAddress(*pub)
-	hex := hexutil.Encode(addr.Bytes())
-	return hex
+	addr := ethcrypto.PubkeyToAddress(*pub)
+	return addr.String()
 }
 
 func HexAddrFromSigner(signer gocrypto.Signer) (string, error) {
